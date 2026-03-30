@@ -24,6 +24,16 @@ type ItemData = string | number;
 type InsertData = { [key: string]: ItemData } | ItemData[];
 type CommonObj = { [key: string]: any };
 
+/** 与占位符数组区分：第二参数为连接池连接时表示沿用旧版 query(sql, connection) */
+function isPoolConnection(x: unknown): x is mysql.PoolConnection {
+  return (
+    typeof x === 'object' &&
+    x !== null &&
+    typeof (x as mysql.PoolConnection).release === 'function' &&
+    typeof (x as mysql.PoolConnection).query === 'function'
+  );
+}
+
 class MysqlDB extends QueryDB {
 
   dbnet: mysql.Pool;
@@ -77,7 +87,10 @@ class MysqlDB extends QueryDB {
         }
         try {
           const res = await callback({
-            query: async (sql) => this.dbquery(sql, connection),
+            query: async (sql, values?) =>
+              values === undefined
+                ? this.dbquery(sql, connection)
+                : this.dbquery(sql, values, connection),
             insert: async (table: string, data: { [key: string]: string }) => this.insert(table, data, connection),
             delete: async (table: string, data: InsertData, options: CommonObj = {}) => this.delete(table, data, options, connection),
             update: async (table: string, data: InsertData, options: CommonObj = {}) => this.update(table, data, options, connection)
@@ -124,22 +137,56 @@ class MysqlDB extends QueryDB {
   }
   
 
-  /** 终极查询语句 */
-  dbquery(sql: string, connection?: mysql.PoolConnection): Promise<any> {
+  /**
+   * 执行 SQL。支持 node-mysql 参数化：`?` 占位符 + values，避免拼接注入。
+   * - `dbquery(sql)` / `dbquery(sql, connection)`：与历史用法一致
+   * - `dbquery(sql, values)` / `dbquery(sql, values, connection)`：参数化查询
+   */
+  dbquery(sql: string, connection?: mysql.PoolConnection): Promise<any>;
+  dbquery(sql: string, values: mysql.QueryArg, connection?: mysql.PoolConnection): Promise<any>;
+  dbquery(
+    sql: string,
+    valuesOrConnection?: mysql.QueryArg | mysql.PoolConnection,
+    connection?: mysql.PoolConnection,
+  ): Promise<any> {
     return new Promise((resolve, reject) => {
-      const net = connection ? connection : this.dbnet;
-      net.query(sql, (err, data) => {
+      let values: mysql.QueryArg | undefined;
+      let conn: mysql.PoolConnection | undefined;
+
+      if (valuesOrConnection === undefined) {
+        conn = connection;
+      } else if (isPoolConnection(valuesOrConnection)) {
+        conn = valuesOrConnection;
+      } else {
+        values = valuesOrConnection;
+        conn = connection;
+      }
+
+      const net = conn ?? this.dbnet;
+      const onResult = (err: mysql.MysqlError | null, data: any) => {
         if (err) {
           reject(err);
         } else {
           resolve(JSON.parse(JSON.stringify(data)));
         }
-      })
-    })
+      };
+
+      if (values !== undefined) {
+        net.query(sql, values, onResult);
+      } else {
+        net.query(sql, onResult);
+      }
+    });
   }
 
-  async query(sql: string, connection?: mysql.PoolConnection): Promise<any> {
-    return this.dbquery(sql, connection);
+  query(sql: string, connection?: mysql.PoolConnection): Promise<any>;
+  query(sql: string, values: mysql.QueryArg, connection?: mysql.PoolConnection): Promise<any>;
+  async query(
+    sql: string,
+    valuesOrConnection?: mysql.QueryArg | mysql.PoolConnection,
+    connection?: mysql.PoolConnection,
+  ): Promise<any> {
+    return this.dbquery(sql, valuesOrConnection, connection);
   }
 
   async insert(table: string, data: { [key: string]: string }, connection?: mysql.PoolConnection) {
