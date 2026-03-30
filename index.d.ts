@@ -192,12 +192,18 @@ declare module 'xioo' {
 
   type IQuerys = QueryItem[];
 
+  /** mysql 查询方法：兼容仅 SQL、指定连接、以及 `?` 参数化（第二段为 values 时走库内转义） */
+  type IMysqlQueryFn = {
+    (sql: string, connection?: any): Promise<any[]>;
+    (sql: string, values: any[] | Record<string, any>, connection?: any): Promise<any[]>;
+  };
+
   /** mysql连接 */
   interface IMySQL {
     /** 查询 */
-    dbquery: (sql: string) => Promise<any[]>;
+    dbquery: IMysqlQueryFn;
     /** 查询 */
-    query: (sql: string) => Promise<any[]>;
+    query: IMysqlQueryFn;
     /** 插入 */
     insert: (table: string, data: any) => Promise<any>;
     /** 删除 */
